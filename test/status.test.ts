@@ -1711,6 +1711,29 @@ describe("the page", () => {
 		}
 	});
 
+	it("doesn't hide SERVICES set wrong behind a recent snapshot", async () => {
+		const firstAt = Math.floor(Date.now() / MINUTE) * MINUTE + 1000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(firstAt);
+		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			expect((await page()).status).toBe(200);
+			expect((await page("/api/status")).status).toBe(200);
+			clock.mockReturnValue(firstAt + MINUTE);
+			const misconfigured = { ...env, SERVICES: "[]" } as unknown as Env;
+			for (const path of ["/", "/api/status"]) {
+				const response = await worker.fetch(
+					new Request(`https://status.test${path}`),
+					misconfigured,
+				);
+				expect(response.status, path).toBe(500);
+				expect(response.headers.get("x-status-snapshot")).toBeNull();
+			}
+		} finally {
+			spy.mockRestore();
+			clock.mockRestore();
+		}
+	});
+
 	it("answers only GET, at its own paths", async () => {
 		expect((await page("/nope")).status).toBe(404);
 		expect(
