@@ -1,4 +1,5 @@
 import { type BrandEnv, brandOf } from "./brand";
+import { ConfigError } from "./config";
 import { renderPage } from "./page";
 import { type StatusData, statusData } from "./status";
 import { MINUTE } from "./time";
@@ -156,6 +157,8 @@ export async function cachedStatus(
 	try {
 		data = await readStatusData(env, minute, now);
 	} catch (error) {
+		// A setting set wrong stays wrong until it is fixed: an older page would only hide it.
+		if (error instanceof ConfigError) throw error;
 		const snapshot = await recentSnapshot(kind, host, now);
 		if (snapshot) return snapshot;
 		throw error;

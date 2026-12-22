@@ -1674,6 +1674,66 @@ describe("the page", () => {
 		expect(html).not.toContain("<b>X</b>");
 	});
 
+	it("answers a plain 500 of its own when SERVICES is set wrong, and logs why", async () => {
+		const logged: string[] = [];
+		const spy = vi.spyOn(console, "error").mockImplementation((line: unknown) => {
+			logged.push(String(line));
+		});
+		try {
+			for (const [SERVICES, why] of [
+				["[]", "SERVICES is a list of services to check."],
+				[[{ id: "x", name: "X", url: "http://x.test/" }], "SERVICES[0].url is an https URL."],
+			] as const) {
+				const misconfigured = { ...env, SERVICES } as unknown as Env;
+				for (const path of ["/", "/?refresh=off", "/api/status"]) {
+					logged.length = 0;
+					const response = await worker.fetch(
+						new Request(`https://status.test${path}`),
+						misconfigured,
+					);
+					expect(response.status, path).toBe(500);
+					expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+					expect(response.headers.get("cache-control")).toBe("no-cache");
+					expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+					expect(await response.text()).toBe("This status page is not configured correctly.");
+					expect(logged.map((line) => JSON.parse(line))).toEqual([{ configError: why }]);
+				}
+			}
+			// What a monitor outside asks doesn't read SERVICES, and still answers.
+			const fresh = await worker.fetch(new Request("https://status.test/api/fresh"), {
+				...env,
+				SERVICES: "[]",
+			} as unknown as Env);
+			expect(fresh.status).toBe(503);
+			expect(await fresh.text()).toBe("No check has run yet.");
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("doesn't hide SERVICES set wrong behind a recent snapshot", async () => {
+		const firstAt = Math.floor(Date.now() / MINUTE) * MINUTE + 1000;
+		const clock = vi.spyOn(Date, "now").mockReturnValue(firstAt);
+		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			expect((await page()).status).toBe(200);
+			expect((await page("/api/status")).status).toBe(200);
+			clock.mockReturnValue(firstAt + MINUTE);
+			const misconfigured = { ...env, SERVICES: "[]" } as unknown as Env;
+			for (const path of ["/", "/api/status"]) {
+				const response = await worker.fetch(
+					new Request(`https://status.test${path}`),
+					misconfigured,
+				);
+				expect(response.status, path).toBe(500);
+				expect(response.headers.get("x-status-snapshot")).toBeNull();
+			}
+		} finally {
+			spy.mockRestore();
+			clock.mockRestore();
+		}
+	});
+
 	it("answers only GET, at its own paths", async () => {
 		expect((await page("/nope")).status).toBe(404);
 		expect(
