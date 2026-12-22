@@ -1,4 +1,5 @@
 import { sendMail } from "./alerts";
+import { ConfigError } from "./config";
 import { watchErrors } from "./errors";
 import { postManual } from "./manual";
 import { tick } from "./monitor";
@@ -6,6 +7,28 @@ import { FAVICON } from "./page";
 import { lastCheckAt, STALE_MS } from "./status";
 import { cachedStatus, PAGE_HEADERS, statusCacheHost, writeStatusCache } from "./status-cache";
 import { duration, MINUTE } from "./time";
+
+/**
+ * A setting the page can't run with, such as `SERVICES` set wrong, answers a short 500 of its own
+ * rather than Cloudflare's exception page. The body stays generic, as the page is public; the log
+ * says which setting and why. Any other error still throws.
+ */
+async function catchConfigError(answer: Promise<Response>): Promise<Response> {
+	try {
+		return await answer;
+	} catch (error) {
+		if (!(error instanceof ConfigError)) throw error;
+		console.error(JSON.stringify({ configError: error.message }));
+		return new Response("This status page is not configured correctly.", {
+			status: 500,
+			headers: {
+				...PAGE_HEADERS,
+				"content-type": "text/plain; charset=utf-8",
+				"cache-control": "no-cache",
+			},
+		});
+	}
+}
 
 export default {
 	async fetch(request, env, ctx?: ExecutionContext) {
@@ -29,17 +52,19 @@ export default {
 		}
 		switch (url.pathname) {
 			case "/":
-				return cachedStatus(
-					env,
-					url.searchParams.getAll("refresh").length === 1 &&
-						url.searchParams.get("refresh") === "off"
-						? "paused-page"
-						: "page",
-					url.host,
-					ctx,
+				return catchConfigError(
+					cachedStatus(
+						env,
+						url.searchParams.getAll("refresh").length === 1 &&
+							url.searchParams.get("refresh") === "off"
+							? "paused-page"
+							: "page",
+						url.host,
+						ctx,
+					),
 				);
 			case "/api/status":
-				return cachedStatus(env, "json", url.host, ctx);
+				return catchConfigError(cachedStatus(env, "json", url.host, ctx));
 			// For a monitor outside Cloudflare, which sees only the status code (and on UptimeRobot's free
 			// plan sends HEAD): 503 once no check has run for as long as the page calls "stopped".
 			case "/api/fresh": {
