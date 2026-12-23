@@ -11,11 +11,14 @@ updates:
       actions:
         patterns: ["*"]
 
-  # One weekly pull request for npm updates, so pinned versions do not drift far.
-  - package-ecosystem: npm
+  # Update the pinned packages and their Bun text lockfile in the same pull request.
+  - package-ecosystem: bun
     directory: /
     schedule:
       interval: weekly
+    # Match bunfig.toml before asking Bun to resolve a version update.
+    cooldown:
+      default-days: 14
     commit-message:
       prefix: chore
       include: scope
